@@ -179,10 +179,18 @@ class _Serial:
         return (f(x) for x in it)
 
 
+_ONE_THREAD = ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS', 'MKL_NUM_THREADS', 'VECLIB_MAXIMUM_THREADS',
+               'NUMEXPR_NUM_THREADS')
+
+
 def _pool(nproc, initargs):
     if nproc <= 1:
         return _Serial(_init, initargs)
     import multiprocessing as mp
+    # one thread per worker for the numerical libraries (BLAS etc.): otherwise every worker opens one thread per
+    # core and nproc workers oversubscribe the machine. The workers are spawned, so they read these at import.
+    for v in _ONE_THREAD:
+        os.environ.setdefault(v, '1')
     return mp.get_context('spawn').Pool(nproc, initializer=_init, initargs=initargs)
 
 

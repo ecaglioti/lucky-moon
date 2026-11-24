@@ -10,4 +10,5 @@ First public version: `lucky-moon stack`.
 - `--keep auto`: fraction of best frames chosen by the information from the halves.
 - `--fast` (16 px node step, one pass, ~4x faster); linear interpolation for the warps used only in matching;
   `--keep auto` trials always use the fast settings.
+- Workers use one thread each for the numerical libraries (no oversubscription).
 - Dark subtraction; flat (Bayer channel gains and dust) estimated from the video, or from a file.
