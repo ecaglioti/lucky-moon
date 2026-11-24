@@ -8,4 +8,6 @@ First public version: `lucky-moon stack`.
 - Deformation stacking with adaptive smoothing of the displacement fields, mean geometry, Jacobian.
 - Independent half-stacks (alternate blocks of consecutive frames) and SNR(k) / information from them.
 - `--keep auto`: fraction of best frames chosen by the information from the halves.
+- `--fast` (16 px node step, one pass, ~4x faster); linear interpolation for the warps used only in matching;
+  `--keep auto` trials always use the fast settings.
 - Dark subtraction; flat (Bayer channel gains and dust) estimated from the video, or from a file.

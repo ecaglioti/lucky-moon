@@ -71,11 +71,15 @@ lucky-moon stack VIDEO.ser OUT
     --roi Y0 X0 H W    field (reference coordinates); default: the part common to all frames
     --offsets, --idx   reuse global shifts / a frame selection (.npy, written by a previous run)
     --nproc N          parallel processes (default: all cores)
-    --passes, --smin, --smax   matching passes (2) and field smoothing (0.5 to 5 nodes)
+    --passes, --smin, --smax   matching passes (2) and field smoothing (0.5 to 5 nodes of 8 px)
+    --step 8|16        node step of the fields (default 8)
+    --fast             --step 16 --passes 1: ~4x faster
 ```
 
 A temporary work file with the frames of the field (2 bytes per pixel per frame) is written next to the output and
-deleted at the end. Time: about 0.5 s of CPU per frame for a 600 x 600 field (divided by the number of cores).
+deleted at the end. Time: about 0.5 s of CPU per frame for a 600 x 600 field (divided by the number of cores);
+with `--fast` about 4 times less. On a good H-alpha video (4817 frames) `--fast` lost 1.5% of the information
+measured from the halves, with differences of 0.04% rms in the image.
 
 ## Planned
 

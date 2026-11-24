@@ -49,6 +49,10 @@ def main(argv=None):
     s.add_argument('--idx', help='.npy with the indices of the frames to use (overrides --keep)')
     s.add_argument('--nproc', type=int, default=os.cpu_count(), help='parallel processes (default: all cores)')
     s.add_argument('--passes', type=int, default=2, help='matching passes (default 2)')
+    s.add_argument('--step', type=int, default=8, choices=(8, 16),
+                   help='node step of the displacement fields in px (default 8; 16 is ~1.6x faster)')
+    s.add_argument('--fast', action='store_true',
+                   help='--step 16 --passes 1: ~4x faster (on good data: -1.5%% information, invisible differences)')
     s.add_argument('--smin', type=float, default=0.5, help='field smoothing in detailed regions (nodes, default 0.5)')
     s.add_argument('--smax', type=float, default=5.0, help='field smoothing in flat regions (nodes, default 5)')
     s.add_argument('--work', help='temporary work file (default OUT_frames.u16, deleted at the end)')
@@ -62,7 +66,7 @@ def main(argv=None):
     try:
         stack.run(a.ser, a.out, roi=a.roi, dark=a.dark, flat=a.flat, flat_only=a.flat_only, offsets=a.offsets,
                   idx=a.idx, keep=a.keep, fractions=[float(x) for x in a.fractions.split(',')], tile=a.tile,
-                  halves=a.halves, block=a.block, nproc=a.nproc, outer=a.passes, smin=a.smin, smax=a.smax,
+                  halves=a.halves, block=a.block, nproc=a.nproc, outer=1 if a.fast else a.passes, step=16 if a.fast else a.step, smin=a.smin, smax=a.smax,
                   work=a.work, log=lambda t: print(t, flush=True))
     except (ValueError, FileNotFoundError) as e:
         print('error: %s' % e, file=sys.stderr)

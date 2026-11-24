@@ -290,3 +290,16 @@ def test_snr_from_halves_is_calibrated():
     g = lambda r: np.exp(np.mean(np.log(r)))
     assert 1 / 3 < g(r40) / g(rind) < 3          # blocks: unbiased within the seeing scatter of 3 realisations
     assert g(r1) > 3 * g(r40)                    # interleaved frames: strongly inflated (the null test)
+
+
+def test_fast_settings_close_to_default():
+    """--fast (16 px node step, one pass) stays close to the default stack on smooth distortions."""
+    S = scene()
+    F, U = warped_video(S, 30, seed=5, amp=1.5, corr=32)
+    run = lambda **kw: deform.stack(deform.ArrayLoader(F), range(len(F)), *S.shape, nproc=1, log=lambda s: None,
+                                    **kw)[0]
+    R8, R16 = run(), run(outer=1, step=16)
+    m = 32
+    sl = (slice(m, -m), slice(m, -m))
+    truth = nd.gaussian_filter(S, 1.0)
+    assert bandpass_ncc(R16[sl], truth[sl]) > bandpass_ncc(R8[sl], truth[sl]) - 0.01

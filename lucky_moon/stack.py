@@ -67,7 +67,8 @@ def detailed_tile(img, side):
 
 def auto_keep(video, ks_all, q, roi, fractions, block, tile, nproc, workdir, log):
     """choose the fraction of best frames that maximises the information of the stack (bits from the halves),
-    on the most detailed tile x tile square of the field."""
+    on the most detailed tile x tile square of the field.
+    The trial stacks use the fast settings (one pass, 16 px node step): only their ranking matters."""
     Y0, X0, H, W = roi
     t = min(tile, H, W) // 8 * 8
     ref = np.mean([video.window(k, *roi) for k in ks_all[::max(1, len(ks_all) // 20)]], 0)
@@ -88,8 +89,8 @@ def auto_keep(video, ks_all, q, roi, fractions, block, tile, nproc, workdir, log
             hA, hB = halves_split(np.asarray(ks_all)[sel], block)
             if len(hA) < 3 or len(hB) < 3:
                 continue
-            A = deform.stack(load, sel[hA], tp, tp, nproc=nproc, workdir=workdir, log=lambda s: None)[0]
-            Bh = deform.stack(load, sel[hB], tp, tp, nproc=nproc, workdir=workdir, log=lambda s: None)[0]
+            A = deform.stack(load, sel[hA], tp, tp, nproc=nproc, workdir=workdir, log=lambda s: None, outer=1, step=16)[0]
+            Bh = deform.stack(load, sel[hB], tp, tp, nproc=nproc, workdir=workdir, log=lambda s: None, outer=1, step=16)[0]
             kb, S, kc, n = snr.snr_halves(A[PAD:-PAD, PAD:-PAD], Bh[PAD:-PAD, PAD:-PAD])
             bits = snr.information(kb, S, n)
             rows.append((fr, m, kc, bits))
@@ -105,7 +106,7 @@ def auto_keep(video, ks_all, q, roi, fractions, block, tile, nproc, workdir, log
 
 def run(ser_path, out, roi=None, dark=None, flat=None, flat_only=False, offsets=None, idx=None, keep=1.0,
         fractions=(0.1, 0.25, 0.5, 0.75, 1.0), tile=256, halves=False, block=40, nproc=None, outer=2,
-        smin=0.5, smax=5.0, work=None, log=print):
+        smin=0.5, smax=5.0, work=None, log=print, step=8):
     """the whole `lucky-moon stack` command. keep: fraction of best frames, or 'auto'.
     flat: None, 'auto' (estimated from the video) or the path of a flat image (sensor coordinates)."""
     t0 = time.time()
@@ -197,10 +198,10 @@ def run(ser_path, out, roi=None, dark=None, flat=None, flat_only=False, offsets=
     H, W = proc[2], proc[3]
     crop = lambda a: a[PAD:-PAD, PAD:-PAD]
     hist = ['lucky-moon stack: %s, %d frames, field Y0=%d X0=%d %dx%d' % (os.path.basename(ser_path), len(ks), *roi),
-            '%s, blocks %d px step %d, adaptive smoothing %g-%g, %d passes' % (frac_info, deform.B, deform.ST,
+            '%s, blocks %d px step %d, adaptive smoothing %g-%g, %d passes' % (frac_info, deform.B, step,
                                                                                 smin, smax, outer)]
     stk = lambda sub: deform.stack(load, sub, H, W, nproc=nproc, outer=outer, adaptive=(smin, smax), log=log,
-                                   workdir=out_dir)[0]
+                                   workdir=out_dir, step=step)[0]
     try:
         if halves:
             hA, hB = halves_split(ks, block)

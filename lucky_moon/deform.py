@@ -16,24 +16,25 @@ import scipy.fft as sf
 import scipy.ndimage as nd
 from numpy.lib.stride_tricks import sliding_window_view as swv
 
-B, ST, SM = 32, 8, 1.2          # block size, node step, pre-smoothing of the images used for matching
+B, ST, SM = 32, 8, 1.2          # block size, default node step, pre-smoothing of the images used for matching
+# warps used only for matching are linear (same result, measured: information -0.03%); the stack itself is cubic
 MAXD = 6                        # maximum displacement per matching step (px)
 
 
 class Geom:
-    def __init__(self, H, W):
+    def __init__(self, H, W, step=ST):
         if H < B or W < B:
             raise ValueError('image %dx%d smaller than the block (%d px)' % (H, W, B))
-        self.H, self.W = H, W
-        self.ny, self.nx = (H - B) // ST + 1, (W - B) // ST + 1
+        self.H, self.W, self.st = H, W, step
+        self.ny, self.nx = (H - B) // step + 1, (W - B) // step + 1
         self.win = np.outer(np.hanning(B), np.hanning(B)).astype(np.float32)
-        self.My, self.Mx = self._interp(H, self.ny), self._interp(W, self.nx)
+        self.My, self.Mx = self._interp(H, self.ny, step), self._interp(W, self.nx, step)
         self.Yg, self.Xg = np.mgrid[:H, :W].astype(np.float32)
 
     @staticmethod
-    def _interp(n, m):
-        # (n x m) matrix of the 1-D cubic spline (mode 'nearest'), node coordinates (x - B/2) / ST
-        c = (np.arange(n) - B // 2) / ST
+    def _interp(n, m, step):
+        # (n x m) matrix of the 1-D cubic spline (mode 'nearest'), node coordinates (x - B/2) / step
+        c = (np.arange(n) - B // 2) / step
         return np.stack([nd.map_coordinates(e, [c], order=3, mode='nearest') for e in np.eye(m)], 1).astype(np.float32)
 
     def up(self, D):
@@ -41,7 +42,7 @@ class Geom:
         return np.stack([self.My @ d @ self.Mx.T for d in D])
 
     def patches(self, x):
-        p = swv(x, (B, B))[::ST, ::ST]
+        p = swv(x, (B, B))[::self.st, ::self.st]
         p = p - p.mean(axis=(2, 3), keepdims=True)
         return p * self.win
 
@@ -63,7 +64,8 @@ class Geom:
         return np.stack([nd.gaussian_filter(nd.median_filter(d, 3), 1.0) for d in D])
 
     def warp(self, f, u, jac=True):
-        g = nd.map_coordinates(f, [self.Yg + u[0], self.Xg + u[1]], order=3, mode='nearest')
+        # jac=False: warp used only for matching -> linear interpolation (faster, same fields)
+        g = nd.map_coordinates(f, [self.Yg + u[0], self.Xg + u[1]], order=3 if jac else 1, mode='nearest')
         if jac:
             dyy, dyx = np.gradient(u[0])
             dxy, dxx = np.gradient(u[1])
@@ -72,10 +74,12 @@ class Geom:
 
 
 def adaptive_weights(G, R, smin=0.5, smax=5.0):
-    """per-node smoothing sigma in [smin, smax], as interpolation weights over three fixed levels."""
+    """per-node smoothing sigma in [smin, smax] (in units of 8 px, whatever the node step), as interpolation
+    weights over three fixed levels."""
+    smin, smax = smin * ST / G.st, smax * ST / G.st
     gy, gx = np.gradient(nd.gaussian_filter(R / R.mean(), 1.0))
     E = nd.gaussian_filter(gy ** 2 + gx ** 2, 10)
-    En = E[np.ix_(ST * np.arange(G.ny) + B // 2, ST * np.arange(G.nx) + B // 2)]
+    En = E[np.ix_(G.st * np.arange(G.ny) + B // 2, G.st * np.arange(G.nx) + B // 2)]
     q = En / (En + np.median(En))
     sig = smax + (smin - smax) * np.clip(2 * q, 0, 1)
     lev = np.array([smin, (smin + smax) / 2, smax])
@@ -118,12 +122,12 @@ class ArrayLoader:
 _G = {}
 
 
-def _init(loader, H, W, Rspec, N, Dprev, dbar, ad=None):
+def _init(loader, H, W, Rspec, N, Dprev, dbar, ad=None, step=ST):
     _G.clear()
     try:
         if isinstance(Dprev, str):
             Dprev = np.load(Dprev, mmap_mode='r')      # fields on disk (memmap)
-        _G.update(load=loader, geo=Geom(H, W), Rspec=Rspec, N=N, Dprev=Dprev, dbar=dbar, ad=ad)
+        _G.update(load=loader, geo=Geom(H, W, step), Rspec=Rspec, N=N, Dprev=Dprev, dbar=dbar, ad=ad)
     except Exception as e:                             # an exception here would make a Pool respawn workers forever
         _G['error'] = e
 
@@ -182,14 +186,14 @@ def _pool(nproc, initargs):
     return mp.get_context('spawn').Pool(nproc, initializer=_init, initargs=initargs)
 
 
-def stack(loader, ks, H, W, nproc=None, outer=2, adaptive=(0.5, 5.0), log=print, workdir='.'):
+def stack(loader, ks, H, W, nproc=None, outer=2, adaptive=(0.5, 5.0), log=print, workdir='.', step=ST):
     """deformation stack of frames loader(k), k in ks (each float32 (H, W), comparable brightness).
     Returns the stack (H, W), the node fields D (indexed by k) and their mean dbar."""
     ks = [int(k) for k in ks]
     if len(ks) < 3:
         raise ValueError('at least 3 frames are needed')
     nproc = max(1, min(nproc or os.cpu_count() or 1, len(ks)))
-    geo = Geom(H, W)
+    geo = Geom(H, W, step)
     N = len(ks)
     t0 = time.time()
     R = np.zeros((H, W))
@@ -200,7 +204,7 @@ def stack(loader, ks, H, W, nproc=None, outer=2, adaptive=(0.5, 5.0), log=print,
     dfile = os.path.join(workdir, '_lucky_moon_fields_%d.npy' % os.getpid())
     try:
         for it in range(outer):
-            with _pool(nproc, (loader, H, W, geo.spec(R), N, Dprev, dbar)) as p:
+            with _pool(nproc, (loader, H, W, geo.spec(R), N, Dprev, dbar, None, step)) as p:
                 res = dict(p.imap_unordered(_flow_job, ks, chunksize=4))
             D = np.lib.format.open_memmap(dfile, 'w+', np.float32, (max(ks) + 1, 2, geo.ny, geo.nx))
             for k in ks:
@@ -212,7 +216,7 @@ def stack(loader, ks, H, W, nproc=None, outer=2, adaptive=(0.5, 5.0), log=print,
             Dprev = dfile
             ad = adaptive_weights(geo, R, *adaptive) if (it == outer - 1 and adaptive) else None
             chunks = [ks[i::nproc] for i in range(nproc)]
-            with _pool(nproc, (loader, H, W, None, N, Dprev, dbar, ad)) as p:
+            with _pool(nproc, (loader, H, W, None, N, Dprev, dbar, ad, step)) as p:
                 R = (sum(p.map(_stack_job, chunks)) / N).astype(np.float32)
             log('  pass %d/%d: %.0f s' % (it + 1, outer, time.time() - t0))
         M = np.load(dfile, mmap_mode='r')
