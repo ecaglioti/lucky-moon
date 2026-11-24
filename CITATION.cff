@@ -1,0 +1,9 @@
+cff-version: 1.2.0
+message: "If you use lucky-moon, please cite it as below."
+title: "lucky-moon: lucky imaging of the Moon by deformation stacking, with independent half-stacks"
+type: software
+authors:
+  - family-names: Caglioti
+    given-names: Emanuele
+version: 0.1.0
+license: MIT

@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "lucky-moon"
+version = "0.1.0"
+description = "Lucky imaging of the Moon: deformation stacking of SER videos, with independent half-stacks"
+readme = "README.md"
+license = { text = "MIT" }
+authors = [{ name = "Emanuele Caglioti" }]
+requires-python = ">=3.9"
+dependencies = ["numpy", "scipy", "tifffile"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "License :: OSI Approved :: MIT License",
+    "Topic :: Scientific/Engineering :: Astronomy",
+    "Topic :: Scientific/Engineering :: Image Processing",
+]
+
+[project.optional-dependencies]
+test = ["pytest"]
+
+[project.urls]
+Homepage = "https://github.com/ecaglioti/lucky-moon"
+
+[project.scripts]
+lucky-moon = "lucky_moon.cli:main"
+
+[tool.setuptools]
+packages = ["lucky_moon"]

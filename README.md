@@ -1,0 +1,92 @@
+# lucky-moon
+
+Lucky imaging of the Moon from a SER video: **deformation stacking** with independent half-stacks.
+
+Each frame of a lunar video is distorted differently by the seeing. Instead of cutting the field into
+alignment points, lucky-moon measures a smooth displacement field for every frame (block matching on a grid of
+nodes every 8 px), warps the frame onto the mean geometry and averages. The field is smoothed adaptively: tightly
+where the Moon is detailed, stiffly where it is flat, so the warp does not chase the noise.
+
+```bash
+pip install git+https://github.com/ecaglioti/lucky-moon
+lucky-moon stack video.ser out/moon --keep auto --halves
+```
+
+Outputs: `out/moon.fits` (linear, float32) and `out/moon_16bit.tif`; with `--halves` also `out/moon_A.fits` and
+`out/moon_B.fits`, two stacks of independent halves of the frames.
+
+## How it works
+
+For frame $f_i$ and the current stack $R$ (leave-one-out: $R_i = (N R - f_i)/(N-1)$, so a frame is never matched
+against itself):
+
+$$D_i = \mathrm{match}(f_i, R_i) + \mathrm{match}\big(f_i(x + u(D_1)), R_i\big)$$
+
+on $32\times32$ blocks every 8 px, two passes (each pass uses the new stack as reference). Then
+
+$$d_i = D_i - \tfrac1N \textstyle\sum_j D_j \qquad \text{(mean geometry: the stack is not distorted)}$$
+
+$$S(x) = \frac1N \sum_i f_i\big(x + u_i(x)\big)\,\det\big(I + \nabla u_i(x)\big)$$
+
+where $u_i$ is the cubic-spline interpolation of $d_i$, smoothed node by node with
+$\sigma = \sigma_{\max} + (\sigma_{\min}-\sigma_{\max})\min(2q, 1)$, $q = E/(E + \mathrm{median}\,E)$,
+$E = G_{10} * |\nabla G_1 * R|^2$. The Jacobian keeps the brightness unchanged.
+
+**Global alignment**: integer shifts by cross-correlation of band-passed, windowed, $4\times4$ binned frames;
+the stack uses the field common to all frames (or `--roi`).
+
+**Halves**: the frames are split into alternate blocks of `--block` consecutive frames (default 40). Frames closer in
+time than the seeing correlation time share the same distortions, so blocks keep the noise of A and B independent.
+From A and B one gets the SNR of the full stack at every spatial frequency,
+
+$$\mathrm{SNR}(k) = \frac{\mathrm{Re}\langle F_A F_B^*\rangle_k}{\langle |F_A - F_B|^2\rangle_k / 4},$$
+
+the input of a Wiener filter, and of [lucky-snr](https://github.com/ecaglioti/lucky-snr) for comparing stacks.
+
+**`--keep auto`**: frames are ranked by sharpness (variance of the Laplacian of Gaussian). On the most detailed
+256 px square, halves are stacked for several fractions of best frames (`--fractions`, default 10, 25, 50, 75,
+100 %), and the fraction with the most information $\sum_{\text{modes}} \log_2(1 + \mathrm{SNR})$ is used for the
+whole field.
+
+**Calibration** (optional):
+- `--dark DARK.ser` subtracts the mean of a dark video (same exposure and gain).
+- `--flat` estimates a flat from the video itself. Since the Moon drifts on the sensor while the gain $G$ is fixed,
+  $\mathrm{frame}_k(x) = G(x)\,\mathrm{scene}(x - o_k)$ gives $G = \mathrm{median}_k\, \mathrm{frame}_k(x)/\mathrm{scene}(x - o_k)$.
+  The flat contains the gains of the four Bayer channels (raw colour videos are stacked at full sensor resolution,
+  without demosaicing) and the dust spots, which are corrected only if the drift is at least twice their diameter
+  (checked). `--flat FILE` uses a real flat instead.
+
+## Options
+
+```
+lucky-moon stack VIDEO.ser OUT
+    --keep F|auto      fraction of best frames (default 1 = all)
+    --halves           also stack two independent halves (_A, _B); --block N frames per block (default 40)
+    --dark DARK.ser    subtract a master dark
+    --flat [FILE]      flat estimated from the video, or from FILE; --flat-only: estimate it and stop
+    --roi Y0 X0 H W    field (reference coordinates); default: the part common to all frames
+    --offsets, --idx   reuse global shifts / a frame selection (.npy, written by a previous run)
+    --nproc N          parallel processes (default: all cores)
+    --passes, --smin, --smax   matching passes (2) and field smoothing (0.5 to 5 nodes)
+```
+
+A temporary work file with the frames of the field (2 bytes per pixel per frame) is written next to the output and
+deleted at the end. Time: about 0.5 s of CPU per frame for a 600 x 600 field (divided by the number of cores).
+
+## Planned
+
+`lucky-moon sharpen` (Wiener filter from the halves, PSF measured on the limb and shadows), colour, mosaics.
+
+## Tests
+
+```bash
+pip install .[test]
+pytest tests
+```
+
+The tests use synthetic videos: a known crater field seen through random smooth distortions, drift, blur, noise and
+fixed sensor patterns.
+
+## License
+
+MIT. Developed with the help of Claude (Anthropic).

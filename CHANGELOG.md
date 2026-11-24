@@ -1,0 +1,10 @@
+# Changelog
+
+## 0.1.0
+
+First public version: `lucky-moon stack`.
+- SER input (mono, raw Bayer, RGB; 8 or 16 bit), global alignment robust to fixed sensor patterns.
+- Deformation stacking with adaptive smoothing of the displacement fields, mean geometry, Jacobian.
+- Independent half-stacks (alternate blocks of consecutive frames) and SNR(k) / information from them.
+- `--keep auto`: fraction of best frames chosen by the information from the halves.
+- Dark subtraction; flat (Bayer channel gains and dust) estimated from the video, or from a file.
