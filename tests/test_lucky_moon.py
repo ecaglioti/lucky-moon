@@ -208,3 +208,85 @@ def test_field_ignores_rare_vibrations(tmp_path):
     assert img.shape == (H - 2 * stack.PAD, W - 2 * stack.PAD)
     img2 = stack.run(p, out + '2', roi=(40, 40, 64, 80), nproc=1, log=lambda s: None)
     assert img2.shape == (64, 80)
+
+
+# ---------------------------------------------------------------- deeper checks with known truth
+def warped_video(S, n_frames, seed, amp=1.5, corr=24, tau=None, noise=0.02, density=False, blur=1.0):
+    """frames f_i(x) = S(x + u_i(x)) [* det(I + grad u_i) if density], blurred, plus noise.
+    tau: correlation time of the distortions in frames (AR(1)); None = independent frames. Returns frames, fields."""
+    rng = np.random.default_rng(seed)
+    n = S.shape[0]
+    Y, X = np.mgrid[:n, :n].astype(float)
+    rho = 0.0 if tau is None else np.exp(-1 / tau)
+    F, U, u = [], [], None
+    for _ in range(n_frames):
+        w = np.stack([nd.gaussian_filter(rng.standard_normal((n, n)), corr) for _ in range(2)])
+        w *= amp / w.std()
+        u = w if u is None else rho * u + np.sqrt(1 - rho ** 2) * w
+        f = nd.map_coordinates(S, [Y + u[0], X + u[1]], order=3, mode='nearest')
+        if density:
+            a, b = np.gradient(u[0])
+            c, d = np.gradient(u[1])
+            f = f * ((1 + a) * (1 + d) - b * c)
+        F.append(nd.gaussian_filter(f, blur) + noise * rng.standard_normal((n, n)))
+        U.append(u)
+    return np.array(F, np.float32), np.array(U)
+
+
+def test_fields_recovered_and_mean_geometry():
+    """the measured fields match the true ones, and the stack is in the mean geometry of the frames."""
+    S = scene()
+    F, U = warped_video(S, 30, seed=3)
+    R, D, dbar = deform.stack(deform.ArrayLoader(F), range(len(F)), *S.shape, nproc=1, log=lambda s: None)
+    g, Ubar, m = deform.Geom(*S.shape), U.mean(0), 24
+    # f_i(x + v) = S(x + v + u_i(x + v)) = S(x + ubar)  ->  v ~ -(u_i - ubar)
+    err = np.mean([np.sqrt(((g.up(D[i] - dbar) + U[i] - Ubar)[:, m:-m, m:-m] ** 2).mean()) for i in range(len(F))])
+    rms = np.sqrt(((U - Ubar)[:, :, m:-m, m:-m] ** 2).mean())
+    assert err < 0.2 * rms                       # measured: 0.15 px error on 1.34 px rms fields
+    n = S.shape[0]
+    Y, X = np.mgrid[:n, :n].astype(float)
+    mean_geom = nd.gaussian_filter(nd.map_coordinates(S, [Y + Ubar[0], X + Ubar[1]], order=3), 1.0)
+    sl = (slice(m, -m), slice(m, -m))
+    assert bandpass_ncc(R[sl], mean_geom[sl]) > bandpass_ncc(R[sl], nd.gaussian_filter(S, 1.0)[sl])
+
+
+def test_brightness_conserved():
+    """light is conserved by seeing: with frames f_i = S(x + u_i) det(I + grad u_i) the Jacobian in the stack
+    gives back the local brightness of the mean-geometry scene (0.4% vs 0.6% without it, 10% for one frame)."""
+    S = scene()
+    F, U = warped_video(S, 30, seed=4, amp=2.5, corr=20, noise=0.0, density=True, blur=0.01)
+    R = deform.stack(deform.ArrayLoader(F), range(len(F)), *S.shape, nproc=1, log=lambda s: None)[0]
+    ub = U.mean(0)
+    n = S.shape[0]
+    Y, X = np.mgrid[:n, :n].astype(float)
+    a, b = np.gradient(ub[0])
+    c, d = np.gradient(ub[1])
+    truth = nd.map_coordinates(S, [Y + ub[0], X + ub[1]], order=3) * ((1 + a) * (1 + d) - b * c)
+    lp = lambda z: nd.gaussian_filter(z, 6)[32:-32, 32:-32]
+    assert np.std(lp(R) / lp(truth) - 1) < 0.005
+
+
+def test_snr_from_halves_is_calibrated():
+    """with seeing correlated in time, halves made of blocks of consecutive frames give the same SNR as two truly
+    independent videos; interleaved frames (block 1) share the seeing and inflate it.
+    (validation/snr_calibration.py runs more realisations: geometric means 35 vs 32, block 1: ~310)"""
+    S = scene(128)
+    st = lambda F, ks: deform.stack(deform.ArrayLoader(F), ks, 128, 128, nproc=1, log=lambda s: None)[0]
+
+    def level(A, B):
+        kb, K, kc, n = snr.snr_halves(A, B)
+        m = (kb > 0.05) & (kb < 0.25)
+        return np.exp(np.mean(np.log(np.maximum(K[m], 1e-3))))
+
+    r40, r1, rind = [], [], []
+    for seed in range(3):
+        F = warped_video(S, 120, seed, amp=1.0, corr=16, tau=8, noise=0.1)[0]
+        for blk, res in ((40, r40), (1, r1)):
+            A, B = stack.halves_split(np.arange(len(F)), blk)
+            res.append(level(st(F, A), st(F, B)))
+        G1 = warped_video(S, 60, 100 + seed, amp=1.0, corr=16, tau=8, noise=0.1)[0]
+        G2 = warped_video(S, 60, 200 + seed, amp=1.0, corr=16, tau=8, noise=0.1)[0]
+        rind.append(level(st(G1, range(60)), st(G2, range(60))))
+    g = lambda r: np.exp(np.mean(np.log(r)))
+    assert 1 / 3 < g(r40) / g(rind) < 3          # blocks: unbiased within the seeing scatter of 3 realisations
+    assert g(r1) > 3 * g(r40)                    # interleaved frames: strongly inflated (the null test)

@@ -89,7 +89,9 @@ pytest tests
 ```
 
 The tests use synthetic videos: a known crater field seen through random smooth distortions, drift, blur, noise and
-fixed sensor patterns.
+fixed sensor patterns. They check, against the known truth, the measured displacement fields, the geometry and
+brightness of the stack, and that the SNR from the halves equals the SNR of truly independent data. Results, and
+checks on a real lunar video: [validation/README.md](validation/README.md).
 
 ## License
 
