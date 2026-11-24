@@ -122,12 +122,13 @@ class ArrayLoader:
 _G = {}
 
 
-def _init(loader, H, W, Rspec, N, Dprev, dbar, ad=None, step=ST):
+def _init(loader, H, W, Rspec, N, Dprev, dbar, ad=None, step=ST, scale=None):
     _G.clear()
     try:
         if isinstance(Dprev, str):
             Dprev = np.load(Dprev, mmap_mode='r')      # fields on disk (memmap)
-        _G.update(load=loader, geo=Geom(H, W, step), Rspec=Rspec, N=N, Dprev=Dprev, dbar=dbar, ad=ad)
+        _G.update(load=loader, geo=Geom(H, W, step), Rspec=Rspec, N=N, Dprev=Dprev, dbar=dbar, ad=ad,
+                  scale=scale)
     except Exception as e:                             # an exception here would make a Pool respawn workers forever
         _G['error'] = e
 
@@ -158,6 +159,35 @@ def _stack_job(ks):
             d = adsmooth(d, *_G['ad'])
         T += g.warp(_G['load'](k), g.up(d), jac=True)
     return T
+
+
+def _drizzle_job(ks):
+    """drizzle: pixel p of frame k sees the scene at x = p - u_k(p) (inverse of the warp, to first order);
+    its value, times det(I + grad u) (brightness), is splatted bilinearly on a grid `scale` times finer."""
+    _check()
+    g, s = _G['geo'], _G['scale']
+    Hs, Ws = int(round(g.H * s)), int(round(g.W * s))
+    acc, cnt = np.zeros(Hs * Ws), np.zeros(Hs * Ws)
+    c = (s - 1) / 2                                   # fine-grid coordinate of the centre of input pixel 0
+    for k in ks:
+        d = _G['Dprev'][k] - _G['dbar']
+        if _G['ad'] is not None:
+            d = adsmooth(d, *_G['ad'])
+        u = g.up(d)
+        dyy, dyx = np.gradient(u[0])
+        dxy, dxx = np.gradient(u[1])
+        f = (_G['load'](k) * ((1 + dyy) * (1 + dxx) - dyx * dxy)).ravel()
+        Y = ((g.Yg - u[0]) * s + c).ravel()
+        X = ((g.Xg - u[1]) * s + c).ravel()
+        y0, x0 = np.floor(Y).astype(np.int64), np.floor(X).astype(np.int64)
+        fy, fx = Y - y0, X - x0
+        for yy, xx, w in ((y0, x0, (1 - fy) * (1 - fx)), (y0, x0 + 1, (1 - fy) * fx),
+                          (y0 + 1, x0, fy * (1 - fx)), (y0 + 1, x0 + 1, fy * fx)):
+            ok = (yy >= 0) & (yy < Hs) & (xx >= 0) & (xx < Ws)
+            i = yy[ok] * Ws + xx[ok]
+            acc += np.bincount(i, w[ok] * f[ok], minlength=Hs * Ws)
+            cnt += np.bincount(i, w[ok], minlength=Hs * Ws)
+    return acc, cnt
 
 
 class _Serial:
@@ -194,9 +224,10 @@ def _pool(nproc, initargs):
     return mp.get_context('spawn').Pool(nproc, initializer=_init, initargs=initargs)
 
 
-def stack(loader, ks, H, W, nproc=None, outer=2, adaptive=(0.5, 5.0), log=print, workdir='.', step=ST):
+def stack(loader, ks, H, W, nproc=None, outer=2, adaptive=(0.5, 5.0), log=print, workdir='.', step=ST, drizzle=None):
     """deformation stack of frames loader(k), k in ks (each float32 (H, W), comparable brightness).
-    Returns the stack (H, W), the node fields D (indexed by k) and their mean dbar."""
+    Returns the stack (H, W), the node fields D (indexed by k) and their mean dbar; with drizzle = s (e.g. 1.5, 2)
+    also the drizzled stack (round(s H), round(s W)) made with the same fields."""
     ks = [int(k) for k in ks]
     if len(ks) < 3:
         raise ValueError('at least 3 frames are needed')
@@ -223,10 +254,21 @@ def stack(loader, ks, H, W, nproc=None, outer=2, adaptive=(0.5, 5.0), log=print,
             del D
             Dprev = dfile
             ad = adaptive_weights(geo, R, *adaptive) if (it == outer - 1 and adaptive) else None
-            chunks = [ks[i::nproc] for i in range(nproc)]
+            # many small chunks, handed out dynamically: cores of different speed (performance/efficiency) stay busy
+            nch = min(len(ks), 8 * nproc)
+            chunks = [ks[i::nch] for i in range(nch)]
             with _pool(nproc, (loader, H, W, None, N, Dprev, dbar, ad, step)) as p:
-                R = (sum(p.map(_stack_job, chunks)) / N).astype(np.float32)
+                R = (sum(p.imap_unordered(_stack_job, chunks)) / N).astype(np.float32)
             log('  pass %d/%d: %.0f s' % (it + 1, outer, time.time() - t0))
+        if drizzle:
+            with _pool(nproc, (loader, H, W, None, N, Dprev, dbar, ad, step, drizzle)) as p:
+                res = list(p.imap_unordered(_drizzle_job, chunks))
+            acc, cnt = sum(r[0] for r in res), sum(r[1] for r in res)
+            Hs, Ws = int(round(H * drizzle)), int(round(W * drizzle))
+            Rd = (acc / np.maximum(cnt, 1e-9)).reshape(Hs, Ws).astype(np.float32)
+            Rd[cnt.reshape(Hs, Ws) < 1e-6] = 0
+            log('  drizzle x%g: %.0f s (min coverage %.1f frames per fine pixel)'
+                % (drizzle, time.time() - t0, cnt.reshape(Hs, Ws)[8:-8, 8:-8].min()))
         M = np.load(dfile, mmap_mode='r')
         D = np.array(M)
         del M
@@ -236,4 +278,6 @@ def stack(loader, ks, H, W, nproc=None, outer=2, adaptive=(0.5, 5.0), log=print,
             os.remove(dfile)
         except OSError:
             pass
+    if drizzle:
+        return R, D, dbar, Rd
     return R, D, dbar
