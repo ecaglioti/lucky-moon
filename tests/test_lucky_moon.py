@@ -174,3 +174,16 @@ def test_global_offsets_ignore_fixed_pattern(tmp_path):
     off = align.global_offsets(ser.SER(p), log=lambda s: None)
     expect = -(np.array(shifts) - shifts[6])
     assert np.abs(off - expect).max() <= 4
+
+
+def test_global_offsets_keep_real_jumps(tmp_path):
+    """isolated jumps of the field between consecutive frames (mount vibrations) are real and must be kept."""
+    S = scene()
+    rng = np.random.default_rng(9)
+    shifts = [np.array([0, 0])] * 10
+    shifts[4] = np.array([24, -20])
+    F = [np.clip(distorted(S, rng, amp=0.5, shift=sh)[48:208, 48:208] * 20000, 0, 65535) for sh in shifts]
+    p = str(tmp_path / 'v.ser')
+    ser.write_ser(p, np.array(F).astype(np.uint16))
+    off = align.global_offsets(ser.SER(p), log=lambda s: None)
+    assert np.abs(off[4] - np.array([-24, 20])).max() <= 4

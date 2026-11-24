@@ -37,10 +37,8 @@ def global_offsets(ser, binning=4, log=print):
         off[k] = binning * np.where(i > n // 2, i - n, i)
         if k and k % 1000 == 0:
             log('  aligned %d/%d frames' % (k, ser.n))
-    # isolated misfires (clouds, a bad frame) -> median of the neighbours
-    med = np.stack([nd.median_filter(off[:, c], 5, mode='nearest') for c in (0, 1)], 1)
-    bad = np.abs(off - med).max(1) > 4 * binning
-    off[bad] = med[bad]
+    # no smoothing in time: isolated jumps of 10-30 px between consecutive frames are real (mount vibrations,
+    # checked on real videos: after the jump the frame matches its neighbours)
     return off
 
 
