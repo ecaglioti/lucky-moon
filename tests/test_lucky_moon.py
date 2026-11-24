@@ -269,7 +269,7 @@ def test_brightness_conserved():
 def test_snr_from_halves_is_calibrated():
     """with seeing correlated in time, halves made of blocks of consecutive frames give the same SNR as two truly
     independent videos; interleaved frames (block 1) share the seeing and inflate it.
-    (validation/snr_calibration.py runs more realisations: geometric means 35 vs 32, block 1: ~310)"""
+    (validation/snr_calibration.py runs more realisations: geometric means 34 vs 27, block 1: 490)"""
     S = scene(128)
     st = lambda F, ks: deform.stack(deform.ArrayLoader(F), ks, 128, 128, nproc=1, log=lambda s: None)[0]
 

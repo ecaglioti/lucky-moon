@@ -10,7 +10,7 @@ Checks beyond the unit tests (`tests/`), with their results.
 | stack geometry | the mean geometry of the frames, $S(x + \bar u)$ |
 | brightness, frames $S(x+u_i)\det(I+\nabla u_i)$, low-pass relative error | 0.4 % (0.6 % without the Jacobian; one frame: 10 %) |
 | fine detail (band-pass 0.7–2 px) vs plain mean of the frames | NCC 0.98 vs 0.92 |
-| SNR from halves vs two independent videos (`snr_calibration.py`, 6 realisations) | 35 vs 32; interleaved frames: 310 |
+| SNR from halves vs two independent videos (`snr_calibration.py`, 8 realisations, geometric mean of SNR(k)) | blocks of 40: 34, independent: 27 (scatter ~x2 per realisation); interleaved frames: 490 |
 
 ## Real data: 400 frames of a lunar video (640 x 640, three craters), best 50 %
 

@@ -4,7 +4,9 @@ For each realisation: one video of N frames (distortions AR(1) in time, correlat
 halves by blocks of 40 consecutive frames, or interleaved (block 1); and, as reference, two independent videos of
 N/2 frames each (their stacks are independent by construction). Statistic: geometric mean of SNR(k), 0.05-0.25 c/px.
     pip install .[test];  python validation/snr_calibration.py [n_realisations]
-Result (6 realisations): blocks of 40 ~ 35, independent videos ~ 32, interleaved ~ 310 (inflated x10)."""
+Result (8 realisations): blocks of 40: 34, independent videos: 27, interleaved: 490. The scatter between
+realisations is a factor ~2, so 34 vs 27 is within the noise; a small upward bias is expected anyway from the frames
+near the block boundaries, which share the seeing (fraction ~ tau/block)."""
 import sys
 import numpy as np
 sys.path.insert(0, 'tests')
