@@ -6,6 +6,10 @@ import scipy.ndimage as nd
 from .ser import SER
 from . import align, calib, deform, io, snr
 
+PAD = 16      # the stack is computed on the field enlarged by PAD px on each side, then cropped: near the edges
+              # of the processed window blocks are incomplete and the warp samples outside it (measured on
+              # synthetic data: the error grows within ~16 px of the edge)
+
 
 def quality(f):
     """sharpness of a frame: variance of the Laplacian of Gaussian (sigma 1.5), normalised by brightness^2."""
@@ -71,7 +75,8 @@ def auto_keep(video, ks_all, q, roi, fractions, block, tile, nproc, workdir, log
     troi = (Y0 + ty, X0 + tx, t, t)
     log('automatic selection on a %d px square at y=%d x=%d (reference coordinates)' % (t, troi[0], troi[1]))
     path = os.path.join(workdir, '_lucky_moon_tile_%d.u16' % os.getpid())
-    load = video.extract(ks_all, troi, path)
+    load = video.extract(ks_all, (troi[0] - PAD, troi[1] - PAD, t + 2 * PAD, t + 2 * PAD), path)
+    tp = t + 2 * PAD
     order = np.argsort(q)[::-1]          # positions in ks_all, best first
     rows = []
     try:
@@ -83,9 +88,9 @@ def auto_keep(video, ks_all, q, roi, fractions, block, tile, nproc, workdir, log
             hA, hB = halves_split(np.asarray(ks_all)[sel], block)
             if len(hA) < 3 or len(hB) < 3:
                 continue
-            A = deform.stack(load, sel[hA], t, t, nproc=nproc, workdir=workdir, log=lambda s: None)[0]
-            Bh = deform.stack(load, sel[hB], t, t, nproc=nproc, workdir=workdir, log=lambda s: None)[0]
-            kb, S, kc, n = snr.snr_halves(A, Bh)
+            A = deform.stack(load, sel[hA], tp, tp, nproc=nproc, workdir=workdir, log=lambda s: None)[0]
+            Bh = deform.stack(load, sel[hB], tp, tp, nproc=nproc, workdir=workdir, log=lambda s: None)[0]
+            kb, S, kc, n = snr.snr_halves(A[PAD:-PAD, PAD:-PAD], Bh[PAD:-PAD, PAD:-PAD])
             bits = snr.information(kb, S, n)
             rows.append((fr, m, kc, bits))
             log('  keep %4.0f%%  %6d frames   cutoff %.3f cycles/px   information %8.0f bits' % (100 * fr, m, kc, bits))
@@ -122,10 +127,18 @@ def run(ser_path, out, roi=None, dark=None, flat=None, flat_only=False, offsets=
         np.save(out + '_offsets.npy', video.off)
     off = video.off
     if roi is None:
-        roi = align.common_roi(S.shape, off)
-        log('drift: dy %d..%d, dx %d..%d px -> common field Y0=%d X0=%d H=%d W=%d'
+        C = align.common_roi(S.shape, off)
+        roi = (C[0] + PAD, C[1] + PAD, C[2] - 2 * PAD, C[3] - 2 * PAD)
+        log('drift: dy %d..%d, dx %d..%d px -> field Y0=%d X0=%d H=%d W=%d'
             % (off[:, 0].min(), off[:, 0].max(), off[:, 1].min(), off[:, 1].max(), *roi))
     roi = tuple(int(v) for v in roi)
+    proc = (roi[0] - PAD, roi[1] - PAD, roi[2] + 2 * PAD, roi[3] + 2 * PAD)      # processed window
+    ok = align.contains(S.shape, off, proc)
+    if not ok.any():
+        raise ValueError('no frame contains the field (with a %d px margin): use a smaller --roi' % PAD)
+    if not ok.all():
+        log('%d frames (%.1f%%) do not contain the whole field (drift, vibrations): left out'
+            % ((~ok).sum(), 100 * (~ok).mean()))
 
     # 2) calibration
     if dark is not None:
@@ -159,15 +172,18 @@ def run(ser_path, out, roi=None, dark=None, flat=None, flat_only=False, offsets=
     # 3) frame selection
     if idx is not None:
         ks = np.sort(np.load(idx)).astype(int)
+        if not ok[ks].all():
+            log('%d frames of %s do not contain the field: left out' % ((~ok[ks]).sum(), idx))
+            ks = ks[ok[ks]]
         frac_info = 'frames from %s' % idx
     else:
-        ks_all = np.arange(S.n)
+        ks_all = np.flatnonzero(ok)
         if keep == 'auto' or keep < 1:
             log('frame quality...')
             q = np.array([quality(video.window(k, *roi)) for k in ks_all])
             if keep == 'auto':
                 keep, _ = auto_keep(video, ks_all, q, roi, fractions, block, tile, nproc, out_dir, log)
-            ks = np.sort(np.argsort(q)[::-1][:max(3, int(round(keep * S.n)))])
+            ks = np.sort(ks_all[np.argsort(q)[::-1][:max(3, int(round(keep * len(ks_all))))]])
         else:
             ks = ks_all
         frac_info = 'keep %.0f%%' % (100 * keep)
@@ -176,9 +192,10 @@ def run(ser_path, out, roi=None, dark=None, flat=None, flat_only=False, offsets=
 
     # 4) extraction of the field to a work file, then the stack (and the two halves)
     work = work or out + '_frames.u16'
-    load = video.extract(ks, roi, work)
-    log('extraction: %.0f s (work file %.1f GB)' % (time.time() - t0, len(ks) * roi[2] * roi[3] * 2 / 1e9))
-    Y0, X0, H, W = roi
+    load = video.extract(ks, proc, work)
+    log('extraction: %.0f s (work file %.1f GB)' % (time.time() - t0, len(ks) * proc[2] * proc[3] * 2 / 1e9))
+    H, W = proc[2], proc[3]
+    crop = lambda a: a[PAD:-PAD, PAD:-PAD]
     hist = ['lucky-moon stack: %s, %d frames, field Y0=%d X0=%d %dx%d' % (os.path.basename(ser_path), len(ks), *roi),
             '%s, blocks %d px step %d, adaptive smoothing %g-%g, %d passes' % (frac_info, deform.B, deform.ST,
                                                                                 smin, smax, outer)]
@@ -190,7 +207,7 @@ def run(ser_path, out, roi=None, dark=None, flat=None, flat_only=False, offsets=
             R = {}
             for nm, sub in (('A', hA), ('B', hB)):
                 log('half %s: %d frames' % (nm, len(sub)))
-                R[nm] = stk(sub)
+                R[nm] = crop(stk(sub))
                 io.write_fits(out + '_' + nm + '.fits', R[nm] / R[nm].max(),
                               hist + ['half %s: alternate blocks of %d consecutive frames' % (nm, block)])
             stack_img = (R['A'] + align.smoothreg(R['A'], R['B'])) / 2
@@ -198,7 +215,7 @@ def run(ser_path, out, roi=None, dark=None, flat=None, flat_only=False, offsets=
             log('SNR from the halves: cutoff %.3f cycles/px, information %.0f bits' % (kc, snr.information(kb, Sk, n)))
         else:
             log('stack: %d frames' % len(ks))
-            stack_img = stk(range(len(ks)))
+            stack_img = crop(stk(range(len(ks))))
     finally:
         del load
         try:

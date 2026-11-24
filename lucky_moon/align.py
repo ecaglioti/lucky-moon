@@ -42,17 +42,27 @@ def global_offsets(ser, binning=4, log=print):
     return off
 
 
-def common_roi(shape, off, margin=8, multiple=8):
-    """(Y0, X0, H, W): the largest window, in reference coordinates, contained in every frame."""
+def common_roi(shape, off, margin=8, multiple=8, coverage=0.99):
+    """(Y0, X0, H, W): the largest window, in reference coordinates, contained in a fraction `coverage` of the
+    frames (the rare frames displaced by a vibration do not shrink the field for all the others)."""
     Hs, Ws = shape
-    Y0 = int(-off[:, 0].min() + margin)
-    X0 = int(-off[:, 1].min() + margin)
-    H = int((Hs - np.ptp(off[:, 0]) - 2 * margin) // multiple * multiple)
-    W = int((Ws - np.ptp(off[:, 1]) - 2 * margin) // multiple * multiple)
-    if H < 64 or W < 64:
+    q = (1 - coverage) / 2
+    lo = np.quantile(off, q, axis=0, method='inverted_cdf').astype(int)
+    hi = np.quantile(off, 1 - q, axis=0, method='inverted_cdf').astype(int)
+    Y0, X0 = int(-lo[0] + margin), int(-lo[1] + margin)
+    H = int((Hs - (hi[0] - lo[0]) - 2 * margin) // multiple * multiple)
+    W = int((Ws - (hi[1] - lo[1]) - 2 * margin) // multiple * multiple)
+    if H < 96 or W < 96:
         raise ValueError('the drift (%d x %d px) leaves no common field: use --roi or fewer frames'
-                         % (np.ptp(off[:, 0]), np.ptp(off[:, 1])))
+                         % (hi[0] - lo[0], hi[1] - lo[1]))
     return Y0, X0, H, W
+
+
+def contains(shape, off, roi):
+    """boolean per frame: does the frame contain the window roi (reference coordinates)?"""
+    Y0, X0, H, W = roi
+    y, x = Y0 + off[:, 0], X0 + off[:, 1]
+    return (y >= 0) & (x >= 0) & (y + H <= shape[0]) & (x + W <= shape[1])
 
 
 def smoothreg(g, r, B=64, ST=16, sm=2.0):

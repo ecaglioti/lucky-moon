@@ -10,7 +10,7 @@ readme = "README.md"
 license = { text = "MIT" }
 authors = [{ name = "Emanuele Caglioti" }]
 requires-python = ">=3.9"
-dependencies = ["numpy", "scipy", "tifffile"]
+dependencies = ["numpy>=1.22", "scipy", "tifffile"]
 classifiers = [
     "Programming Language :: Python :: 3",
     "License :: OSI Approved :: MIT License",

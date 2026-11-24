@@ -187,3 +187,24 @@ def test_global_offsets_keep_real_jumps(tmp_path):
     ser.write_ser(p, np.array(F).astype(np.uint16))
     off = align.global_offsets(ser.SER(p), log=lambda s: None)
     assert np.abs(off[4] - np.array([-24, 20])).max() <= 4
+
+
+def test_field_ignores_rare_vibrations(tmp_path):
+    """one frame displaced by a large vibration is left out instead of shrinking the field of all the others;
+    the output has exactly the requested field."""
+    S = scene()
+    rng = np.random.default_rng(11)
+    shifts = [np.array([0, 0])] * 30
+    shifts[10] = np.array([40, 0])
+    F = [np.clip(distorted(S, rng, amp=0.5, shift=sh)[48:208, 48:208] * 20000, 0, 65535) for sh in shifts]
+    p = str(tmp_path / 'v.ser')
+    ser.write_ser(p, np.array(F).astype(np.uint16))
+    off = align.global_offsets(ser.SER(p), log=lambda s: None)
+    assert align.common_roi((160, 160), off, coverage=0.9)[2] >= 136      # the jump of 1 frame in 30 costs nothing
+    assert align.common_roi((160, 160), off)[2] <= 104                    # unless every frame must be kept
+    Y0, X0, H, W = align.common_roi((160, 160), off)
+    out = str(tmp_path / 'm')
+    img = stack.run(p, out, nproc=1, log=lambda s: None)
+    assert img.shape == (H - 2 * stack.PAD, W - 2 * stack.PAD)
+    img2 = stack.run(p, out + '2', roi=(40, 40, 64, 80), nproc=1, log=lambda s: None)
+    assert img2.shape == (64, 80)

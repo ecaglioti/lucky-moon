@@ -32,8 +32,12 @@ where $u_i$ is the cubic-spline interpolation of $d_i$, smoothed node by node wi
 $\sigma = \sigma_{\max} + (\sigma_{\min}-\sigma_{\max})\min(2q, 1)$, $q = E/(E + \mathrm{median}\,E)$,
 $E = G_{10} * |\nabla G_1 * R|^2$. The Jacobian keeps the brightness unchanged.
 
-**Global alignment**: integer shifts by cross-correlation of band-passed, windowed, $4\times4$ binned frames;
-the stack uses the field common to all frames (or `--roi`).
+**Global alignment and field**: integer shifts by cross-correlation of band-passed, windowed, $4\times4$ binned
+frames (sudden jumps between consecutive frames, from mount vibrations, are real and are kept). The field is the part
+of the sky contained in 99% of the frames (or `--roi`); the few frames displaced by a vibration that do not contain it
+are left out, instead of shrinking the field for all the others. The stack is computed on the field enlarged by
+16 px on each side and then cropped, because near the edges of the processed window the blocks are incomplete and the
+warp samples outside it.
 
 **Halves**: the frames are split into alternate blocks of `--block` consecutive frames (default 40). Frames closer in
 time than the seeing correlation time share the same distortions, so blocks keep the noise of A and B independent.
