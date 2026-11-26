@@ -15,6 +15,24 @@ lucky-moon stack video.ser out/moon --keep auto --halves
 Outputs: `out/moon.fits` (linear, float32) and `out/moon_16bit.tif`; with `--halves` also `out/moon_A.fits` and
 `out/moon_B.fits`, two stacks of independent halves of the frames.
 
+## Example
+
+400 frames of a lunar video (Ptolemaeus region, 640 x 640 crop of an 8-bit colour sensor), best 300 frames
+(`--keep auto`), with and without the deformation; the same frames in both cases:
+
+```bash
+lucky-moon stack crateri_test.ser esempio --keep auto --halves
+```
+
+![one frame, mean with global alignment, lucky-moon stack](docs/example_images.png)
+
+The gain is measured, not judged by eye: SNR(k) from the two independent halves (see
+[lucky-snr](https://github.com/ecaglioti/lucky-snr)). The deformation stack keeps signal above the noise up to
+k = 0.120 cycles/px against 0.096 for the plain mean, and carries 48% more information
+($\sum_{\text{modes}}\log_2(1+\mathrm{SNR})$: 22 000 vs 14 900 bits).
+
+![SNR(k) from the halves](docs/example_snr.png)
+
 ## How it works
 
 For frame $f_i$ and the current stack $R$ (leave-one-out: $R_i = (N R - f_i)/(N-1)$, so a frame is never matched
