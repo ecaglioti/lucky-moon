@@ -11,4 +11,5 @@ First public version: `lucky-moon stack`.
 - `--fast` (16 px node step, one pass, ~4x faster); linear interpolation for the warps used only in matching;
   `--keep auto` trials always use the fast settings.
 - Workers use one thread each for the numerical libraries (no oversubscription).
+- FITS rows in SER order (no flip): FITS and TIFF look the same in PixInsight.
 - Dark subtraction; flat (Bayer channel gains and dust) estimated from the video, or from a file.

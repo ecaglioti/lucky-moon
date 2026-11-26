@@ -1,7 +1,8 @@
 """FITS (float32, no astropy needed) and 16-bit TIFF output.
 
-FITS stores the first row at the bottom: images are flipped on writing and on reading, so that a FITS written
-here looks the same as the TIFF in any viewer (PixInsight, Siril, ...)."""
+Rows are written in the order of the SER frames (first row = top of the frame), with no flip: PixInsight shows
+the FITS the same way as the TIFF. (Viewers that follow the FITS convention strictly, with the first row at the
+bottom, e.g. DS9, show it upside down.)"""
 import numpy as np
 
 
@@ -12,7 +13,7 @@ def write_fits(path, a, history=()):
     cards += ['HISTORY ' + h[i:i + 72] for h in history for i in range(0, len(h), 72)] + ['END']
     hdr = ''.join(c.ljust(80) for c in cards).encode('ascii')
     hdr += b' ' * (-len(hdr) % 2880)
-    data = np.flipud(a).tobytes()
+    data = a.tobytes()
     data += b'\0' * (-len(data) % 2880)
     with open(path, 'wb') as f:
         f.write(hdr + data)
@@ -41,7 +42,7 @@ def read_fits(path):
     dt = {-32: '>f4', -64: '>f8', 16: '>i2', 32: '>i4', 8: 'u1'}[bp]
     a = np.frombuffer(b[i:i + W * H * nz * np.dtype(dt).itemsize], dt).astype(float)
     a = a * float(cards.get('BSCALE', 1)) + float(cards.get('BZERO', 0))
-    return np.flipud(a.reshape(nz, H, W).mean(0))
+    return a.reshape(nz, H, W).mean(0)
 
 
 def write_tiff16(path, a):
