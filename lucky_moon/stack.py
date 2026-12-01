@@ -96,7 +96,8 @@ def auto_keep(video, ks_all, q, roi, fractions, block, tile, nproc, workdir, log
             rows.append((fr, m, kc, bits))
             log('  keep %4.0f%%  %6d frames   cutoff %.3f cycles/px   information %8.0f bits' % (100 * fr, m, kc, bits))
     finally:
-        os.remove(path)
+        load.close()
+        deform.remove_quietly(path)
     if not rows:
         raise ValueError('too few frames for the automatic selection')
     best = max(rows, key=lambda r: r[3])
@@ -218,11 +219,9 @@ def run(ser_path, out, roi=None, dark=None, flat=None, flat_only=False, offsets=
             log('stack: %d frames' % len(ks))
             stack_img = crop(stk(range(len(ks))))
     finally:
+        load.close()
         del load
-        try:
-            os.remove(work)
-        except OSError:
-            pass
+        deform.remove_quietly(work)
     io.write_image(out, stack_img, hist)
     log('done in %.1f min -> %s.fits, %s_16bit.tif' % ((time.time() - t0) / 60, out, out))
     return stack_img

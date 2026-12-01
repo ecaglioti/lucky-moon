@@ -107,6 +107,10 @@ class MemmapLoader:
     def __getstate__(self):
         return {'a': self.a, 'm': None}
 
+    def close(self):
+        """release the memory map (on Windows an open map blocks deleting or truncating the file)."""
+        self.m = None
+
 
 class ArrayLoader:
     """frames from an in-memory array (tests, small data)."""
@@ -120,6 +124,8 @@ class ArrayLoader:
 
 # ---------------------------------------------------------------- worker side
 _G = {}
+_RUN = __import__('itertools').count()     # unique work-file names within a process (Windows: no reuse of a
+                                            # name whose old file may still be mapped)
 
 
 def _init(loader, H, W, Rspec, N, Dprev, dbar, ad=None, step=ST, scale=None):
@@ -200,6 +206,7 @@ class _Serial:
         return self
 
     def __exit__(self, *a):
+        _G.clear()
         return False
 
     def map(self, f, it):
@@ -221,7 +228,40 @@ def _pool(nproc, initargs):
     # core and nproc workers oversubscribe the machine. The workers are spawned, so they read these at import.
     for v in _ONE_THREAD:
         os.environ.setdefault(v, '1')
-    return mp.get_context('spawn').Pool(nproc, initializer=_init, initargs=initargs)
+    return _Pool(mp.get_context('spawn').Pool(nproc, initializer=_init, initargs=initargs))
+
+
+class _Pool:
+    """Pool that, leaving the with block, waits for its workers to exit: on Windows the files they map
+    stay locked until the processes are gone."""
+
+    def __init__(self, pool):
+        self.p = pool
+
+    def __enter__(self):
+        return self.p
+
+    def __exit__(self, exc, *a):
+        if exc is None:
+            self.p.close()
+        else:
+            self.p.terminate()
+        self.p.join()
+        return False
+
+
+def remove_quietly(path, tries=50):
+    """delete a work file; on Windows retry for a few seconds while other handles are being released."""
+    import gc, time
+    for i in range(tries):
+        try:
+            os.remove(path)
+            return
+        except FileNotFoundError:
+            return
+        except OSError:
+            gc.collect()
+            time.sleep(0.1)
 
 
 def stack(loader, ks, H, W, nproc=None, outer=2, adaptive=(0.5, 5.0), log=print, workdir='.', step=ST, drizzle=None):
@@ -240,9 +280,12 @@ def stack(loader, ks, H, W, nproc=None, outer=2, adaptive=(0.5, 5.0), log=print,
         R += loader(k)
     R = (R / N).astype(np.float32)
     Dprev = dbar = None
-    dfile = os.path.join(workdir, '_lucky_moon_fields_%d.npy' % os.getpid())
+    dbase = os.path.join(workdir, '_lucky_moon_fields_%d_%d' % (os.getpid(), next(_RUN)))
+    dfiles = []
     try:
         for it in range(outer):
+            dfile = '%s_%d.npy' % (dbase, it)
+            dfiles.append(dfile)
             with _pool(nproc, (loader, H, W, geo.spec(R), N, Dprev, dbar, None, step)) as p:
                 res = dict(p.imap_unordered(_flow_job, ks, chunksize=4))
             D = np.lib.format.open_memmap(dfile, 'w+', np.float32, (max(ks) + 1, 2, geo.ny, geo.nx))
@@ -274,10 +317,8 @@ def stack(loader, ks, H, W, nproc=None, outer=2, adaptive=(0.5, 5.0), log=print,
         del M
     finally:
         _G.clear()
-        try:
-            os.remove(dfile)
-        except OSError:
-            pass
+        for f in dfiles:
+            remove_quietly(f)
     if drizzle:
         return R, D, dbar, Rd
     return R, D, dbar
