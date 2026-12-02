@@ -33,6 +33,24 @@ k = 0.120 cycles/px against 0.096 for the plain mean, and carries 48% more infor
 
 ![SNR(k) from the halves](docs/example_snr.png)
 
+### Second example: H-alpha, full resolution
+
+Data courtesy of Graeme H (Sky-Watcher Evostar 72ED with flattener, QHY294M Pro, Antlia EDGE H-alpha 4.5 nm,
+SharpCap): an H-alpha video of the Moon, 9 April 2025, 4817 frames of 4168 x 2824 px at 16 bit, all frames kept,
+field 1752 x 1640 px.
+
+```bash
+lucky-moon stack "Moon, April 9 2025, H-alpha.ser" ha --halves
+```
+
+A frame of median sharpness against the stack, same linear stretch, no sharpening:
+
+![one frame against the lucky-moon stack](docs/example_ha_overview.png)
+
+The orange square at full size:
+
+![detail](docs/example_ha_detail.png)
+
 ## How it works
 
 For frame $f_i$ and the current stack $R$ (leave-one-out: $R_i = (N R - f_i)/(N-1)$, so a frame is never matched
